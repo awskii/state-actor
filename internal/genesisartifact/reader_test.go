@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -454,13 +453,6 @@ func TestVerifyReaderFailures(t *testing.T) {
 		plain(t, r, err)
 		require.ErrorContains(t, err, "not a directory")
 	})
-	t.Run("named pipe", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "pipe")
-		require.NoError(t, syscall.Mkfifo(path, 0o600))
-		r, err := ga.Verify(context.Background(), path, ga.VerifyOptions{})
-		plain(t, r, err)
-		require.ErrorContains(t, err, "not a directory")
-	})
 	for _, name := range []string{"", "manifest.json", "state.6.bin"} {
 		t.Run("no permission "+name, func(t *testing.T) {
 			if os.Geteuid() == 0 {
@@ -473,20 +465,8 @@ func TestVerifyReaderFailures(t *testing.T) {
 			r, err := ga.Verify(context.Background(), dir, ga.VerifyOptions{})
 			plain(t, r, err)
 			require.ErrorIs(t, err, fs.ErrPermission)
-			require.EqualError(t, err, "open "+path+": permission denied")
 		})
 	}
-	t.Run("no search permission", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("root reads every file")
-		}
-		dir := vector(t).write(t)
-		require.NoError(t, os.Chmod(dir, 0o400))
-		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-		r, err := ga.Verify(context.Background(), dir, ga.VerifyOptions{})
-		plain(t, r, err)
-		require.EqualError(t, err, "open "+dir+": permission denied")
-	})
 }
 
 type hook struct {

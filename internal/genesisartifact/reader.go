@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"hash"
 	"hash/crc32"
@@ -16,7 +15,6 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
-	"syscall"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -59,15 +57,10 @@ func Verify(ctx context.Context, dir string, o VerifyOptions) (*Report, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if info, err := os.Stat(dir); err == nil && !info.IsDir() {
-		return nil, &fs.PathError{Op: "open", Path: dir, Err: syscall.ENOTDIR}
+	if resolved, err := filepath.EvalSymlinks(dir); dir != "" && err == nil {
+		dir = resolved
 	}
-	base, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, err
-	}
-	defer base.Close()
-	m, err := readManifest(base)
+	m, err := readManifest(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -78,9 +71,9 @@ func Verify(ctx context.Context, dir string, o VerifyOptions) (*Report, error) {
 		if name == codeName {
 			magic = codeMagic
 		}
-		f, err := base.Open(name)
+		f, err := os.Open(filepath.Join(dir, name))
 		if err != nil {
-			return nil, under(base, err)
+			return nil, err
 		}
 		defer f.Close()
 		files[i] = &dataReader{name: name, f: f, size: sums[i].Bytes, digest: sums[i].Digest, offset: headerSize}
@@ -134,41 +127,31 @@ func Verify(ctx context.Context, dir string, o VerifyOptions) (*Report, error) {
 	return r, nil
 }
 
-var rootOps = map[string]string{"openat": "open", "statat": "lstat"}
-
-func under(base *os.Root, err error) error {
-	var p *fs.PathError
-	if errors.As(err, &p) && rootOps[p.Op] != "" {
-		p.Op, p.Path = rootOps[p.Op], filepath.Join(base.Name(), p.Path)
-	}
-	return err
-}
-
-func readManifest(base *os.Root) (*Manifest, error) {
+func readManifest(dir string) (*Manifest, error) {
 	invalid := func(name, reason string) error {
 		return &Violation{Check: 1, File: name, Offset: -1, Reason: reason}
 	}
-	entries, err := fs.ReadDir(base.FS(), ".")
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, under(base, err)
+		return nil, err
 	}
 	sizes := map[string]uint64{}
 	for _, name := range append(DataNames(), ManifestName) {
 		if !slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == name }) {
 			return nil, invalid(name, "missing")
 		}
-		info, err := base.Lstat(name)
+		info, err := os.Lstat(filepath.Join(dir, name))
 		switch {
 		case err != nil:
-			return nil, under(base, err)
+			return nil, err
 		case !info.Mode().IsRegular():
 			return nil, invalid(name, "not a regular file")
 		}
 		sizes[name] = uint64(info.Size())
 	}
-	raw, err := base.ReadFile(ManifestName)
+	raw, err := os.ReadFile(filepath.Join(dir, ManifestName))
 	if err != nil {
-		return nil, under(base, err)
+		return nil, err
 	}
 	m, err := ParseManifest(raw)
 	if err != nil {
