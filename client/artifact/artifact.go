@@ -121,7 +121,6 @@ func Populate(ctx context.Context, cfg generator.Config, opts Options) (*generat
 	p.stats.StorageSlotsCreated = int(p.slots)
 	p.stats.StorageBytes = p.storageBytes
 	p.stats.AccountBytes = records - p.storageBytes
-	p.stats.CodeBytes = m.Code.Bytes - framing
 	p.stats.TotalBytes = p.stats.AccountBytes + p.stats.StorageBytes + p.stats.CodeBytes
 	p.stats.DBWriteTime = time.Since(written)
 	return p.stats, nil
@@ -334,6 +333,7 @@ func (p *producer) add(r record, code []byte) error {
 		}
 		p.stored[ref.Hash] = true
 	}
+	p.stats.CodeBytes += uint64(len(code))
 	key := binary.BigEndian.AppendUint64(crypto.Keccak256(r.address[:]), p.sequence)
 	p.sequence++
 	return p.accounts.Put(key, r.encode())

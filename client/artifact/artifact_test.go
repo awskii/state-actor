@@ -299,7 +299,10 @@ func TestPopulateSpec(t *testing.T) {
 				require.Equal(t, a, *cfg.GenesisAccounts[addr], "Populate changed a caller's account")
 			}
 
-			var sizes, code uint64
+			var sizes, code, logical uint64
+			for _, a := range accounts {
+				logical += uint64(len(a.code))
+			}
 			for _, name := range ga.DataNames() {
 				info, err := os.Stat(filepath.Join(cfg.DBPath, name))
 				require.NoError(t, err)
@@ -310,8 +313,8 @@ func TestPopulateSpec(t *testing.T) {
 			}
 			require.Equal(t, slots, stats.StorageSlotsCreated)
 			require.Equal(t, slotBytes, stats.StorageBytes)
-			require.Equal(t, code, stats.CodeBytes)
-			require.Equal(t, sizes, stats.TotalBytes)
+			require.Equal(t, logical, stats.CodeBytes)
+			require.Equal(t, sizes-code+logical, stats.TotalBytes)
 			require.Equal(t, sizes-code-slotBytes, stats.AccountBytes)
 			require.Equal(t, 1, stats.AccountsCreated)
 			require.Equal(t, 7, stats.ContractsCreated)
