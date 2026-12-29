@@ -2,6 +2,9 @@ package genesisartifact
 
 import (
 	"bytes"
+	"cmp"
+	"sync"
+	"sync/atomic"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -21,6 +24,27 @@ func NewPartTrie(nibble byte) *PartTrie {
 		}
 	})
 	return p
+}
+
+func EachPart(do func(i int) error) error {
+	var errs [16]error
+	var failed atomic.Bool
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	for i := range errs {
+		slots <- struct{}{}
+		if failed.Load() {
+			break
+		}
+		wg.Go(func() {
+			if errs[i] = do(i); errs[i] != nil {
+				failed.Store(true)
+			}
+			<-slots
+		})
+	}
+	wg.Wait()
+	return cmp.Or(errs[:]...)
 }
 
 func StateRoot(parts *[16]*PartTrie) (common.Hash, error) {

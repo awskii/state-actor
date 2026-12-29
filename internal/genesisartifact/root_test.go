@@ -2,9 +2,12 @@ package genesisartifact_test
 
 import (
 	"bytes"
+	"errors"
 	"math/rand/v2"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/trie"
@@ -49,4 +52,36 @@ func TestStateRoot(t *testing.T) {
 			require.Equal(t, want.Hash(), root)
 		})
 	}
+}
+
+func TestEachPart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var ends [16]chan error
+		for i := range ends {
+			ends[i] = make(chan error, 1)
+		}
+		var started atomic.Int64
+		result := make(chan error, 1)
+		go func() {
+			result <- ga.EachPart(func(i int) error {
+				started.Add(1)
+				return <-ends[i]
+			})
+		}()
+		startedAfter := func(want int64) {
+			synctest.Wait()
+			require.Equal(t, want, started.Load())
+		}
+		startedAfter(4)
+		ends[1] <- nil
+		startedAfter(5)
+		low, high := errors.New("part 2"), errors.New("part 4")
+		ends[4] <- high
+		startedAfter(5)
+		ends[2] <- low
+		ends[0] <- nil
+		ends[3] <- nil
+		require.Equal(t, low, <-result)
+		require.EqualValues(t, 5, started.Load())
+	})
 }

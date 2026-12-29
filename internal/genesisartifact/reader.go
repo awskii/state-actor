@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 	"sync/atomic"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -400,30 +399,25 @@ func (v *verifier) reference(d *dataReader, at uint64, address common.Address, c
 func (v *verifier) parts(files []*dataReader) error {
 	var workers [16]*verifier
 	var tries [16]*PartTrie
-	var errs [16]error
-	var wg sync.WaitGroup
 	v.used = make([]atomic.Bool, len(v.codes))
-	for i, d := range files {
+	err := EachPart(func(i int) error {
 		tries[i] = NewPartTrie(byte(i))
 		w := &verifier{ctx: v.ctx, codes: v.codes, used: v.used, in: bufio.NewReaderSize(nil, 64<<10),
 			state: tries[i], storage: trie.NewStackTrie(nil)}
 		workers[i] = w
-		wg.Go(func() {
-			if err := w.part(d, byte(i)); err != nil {
-				errs[i] = cmp.Or(d.sameSize(), err)
-			}
-		})
-	}
-	wg.Wait()
-	for i, w := range workers {
-		if errs[i] != nil {
-			return errs[i]
+		if err := w.part(files[i], byte(i)); err != nil {
+			return cmp.Or(files[i].sameSize(), err)
 		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, w := range workers {
 		v.badRef = cmp.Or(v.badRef, w.badRef)
 		v.report.Accounts += w.report.Accounts
 		v.report.Slots += w.report.Slots
 	}
-	var err error
 	v.report.StateRoot, err = StateRoot(&tries)
 	return err
 }

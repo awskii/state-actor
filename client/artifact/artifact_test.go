@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"iter"
 	"maps"
@@ -726,6 +727,17 @@ func TestPopulateCanceled(t *testing.T) {
 		cfg.GenesisStorage = map[common.Address]map[common.Hash]common.Hash{address(1): numbered(5000)}
 		canceled(t, cfg, 2, "code.bin")
 	})
+	t.Run("with a cause", func(t *testing.T) {
+		cfg := small(t)
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		cfg.PreAlloc = []templates.PreAllocEntity{prealloc(2, account(1, nil), nil, func(yield func(common.Hash, common.Hash) bool) {
+			cancel(errors.New("the caller's cause"))
+			yield(word(1), word(1))
+		})}
+		_, err := populate(ctx, cfg)
+		require.ErrorIs(t, err, context.Canceled)
+	})
 	t.Run("while a stream drains", func(t *testing.T) {
 		cfg := small(t)
 		ctx, cancel := context.WithCancel(context.Background())
@@ -749,6 +761,23 @@ func TestPopulateCanceled(t *testing.T) {
 			require.NotContains(t, name, "streamsort", "the store of a failed drain is left behind")
 		}
 	})
+}
+
+func TestPopulateNamesTheLowestBadPart(t *testing.T) {
+	var parts [16]common.Address
+	for n := range 255 {
+		a := address(byte(n + 1))
+		parts[crypto.Keccak256(a[:])[0]>>4] = a
+	}
+	cfg := generator.Config{GenesisAccounts: map[common.Address]*types.StateAccount{}}
+	for _, a := range parts {
+		cfg.GenesisAccounts[a] = &types.StateAccount{Nonce: 1, Root: word(1)}
+	}
+	cfg.GenesisStorage = map[common.Address]map[common.Hash]common.Hash{parts[0]: numbered(5000)}
+	for range 12 {
+		cfg.DBPath = target(t)
+		refused(t, cfg, "account "+parts[0].Hex()+": StorageRoot")
+	}
 }
 
 func TestConfigCanBeReused(t *testing.T) {

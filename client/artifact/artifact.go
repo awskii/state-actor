@@ -3,7 +3,6 @@ package artifact
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -65,14 +64,9 @@ type producer struct {
 
 type worker struct {
 	*producer
-	stop                context.Context
 	storage             *trie.StackTrie
 	meter               *progress.SlotWorker
 	slots, storageBytes uint64
-}
-
-func (w *worker) canceled() error {
-	return cmp.Or(w.ctx.Err(), w.stop.Err())
 }
 
 func Populate(ctx context.Context, cfg generator.Config, opts Options) (*generator.Stats, error) {
@@ -391,24 +385,16 @@ func (p *producer) writeParts(names []string) (sums [16]ga.FileSum, root common.
 	if err := p.accounts.Finalize(); err != nil {
 		return sums, root, err
 	}
-	stop, cancel := context.WithCancelCause(p.ctx)
-	defer cancel(nil)
 	meter := p.cfg.Progress.SlotMeter()
 	var workers [16]*worker
 	var tries [16]*ga.PartTrie
-	var wg sync.WaitGroup
-	for i, name := range names {
-		w := &worker{producer: p, stop: stop, storage: trie.NewStackTrie(nil), meter: meter.Worker()}
+	err = ga.EachPart(func(i int) (err error) {
+		w := &worker{producer: p, storage: trie.NewStackTrie(nil), meter: meter.Worker()}
 		workers[i], tries[i] = w, ga.NewPartTrie(byte(i))
-		wg.Go(func() {
-			var err error
-			if sums[i], err = w.writePart(name, byte(i), tries[i]); err != nil {
-				cancel(err)
-			}
-		})
-	}
-	wg.Wait()
-	if err := context.Cause(stop); err != nil {
+		sums[i], err = w.writePart(names[i], byte(i), tries[i])
+		return err
+	})
+	if err != nil {
 		return sums, root, err
 	}
 	for _, w := range workers {
@@ -437,7 +423,7 @@ func (w *worker) writePart(name string, nibble byte, state *ga.PartTrie) (ga.Fil
 	total := int64(w.stats.AccountsCreated + w.stats.ContractsCreated)
 	var last common.Hash
 	for accounts.SeekGE([]byte{nibble << 4}); accounts.Valid() && accounts.Key()[0]>>4 == nibble; accounts.Next() {
-		if err := w.canceled(); err != nil {
+		if err := w.ctx.Err(); err != nil {
 			return ga.FileSum{}, err
 		}
 		addrHash := common.BytesToHash(accounts.Key()[:common.HashLength])
@@ -469,7 +455,7 @@ func (w *worker) writeAccount(part *ga.PartWriter, addrHash common.Hash, r *reco
 	if r.source != inline {
 		w.heavy.Lock()
 		defer w.heavy.Unlock()
-		if err := w.canceled(); err != nil {
+		if err := w.ctx.Err(); err != nil {
 			return nil, err
 		}
 	}
@@ -493,7 +479,7 @@ func (w *worker) writeAccount(part *ga.PartWriter, addrHash common.Hash, r *reco
 	w.storage.Reset()
 	emit := func(hash, key, value common.Hash) error {
 		if w.slots%cancelEvery == 0 {
-			if err := w.canceled(); err != nil {
+			if err := w.ctx.Err(); err != nil {
 				return err
 			}
 		}
@@ -559,7 +545,7 @@ func (w *worker) drain(slots iter.Seq2[common.Hash, common.Hash]) (storage, erro
 	s := storage{store: store}
 	slots(func(key, value common.Hash) bool {
 		if s.put%cancelEvery == 0 {
-			if err = w.canceled(); err != nil {
+			if err = w.ctx.Err(); err != nil {
 				return false
 			}
 		}
