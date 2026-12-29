@@ -672,3 +672,31 @@ func TestCursorSeekGE(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreSmallBuffers(t *testing.T) {
+	s, err := NewWithOptions(t.TempDir(), Options{MemTableBytes: 1 << 20, BatchBytes: 1 << 20})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+	const n = 50_000
+	for i := range n {
+		key := binary.BigEndian.AppendUint64(nil, uint64(n-i))
+		if err := s.Put(key, make([]byte, 100)); err != nil {
+			t.Fatalf("Put: %v", err)
+		}
+	}
+	var next uint64
+	if err := s.Iterate(func(key, value []byte) error {
+		next++
+		if got := binary.BigEndian.Uint64(key); got != next || len(value) != 100 {
+			return fmt.Errorf("entry %d: key %d, %d bytes", next, got, len(value))
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("Iterate: %v", err)
+	}
+	if next != n {
+		t.Fatalf("%d entries, want %d", next, n)
+	}
+}

@@ -68,16 +68,18 @@ type Options struct {
 	// drained by one sequential scan tolerate small arenas (more L0 SSTs
 	// under a single merging iterator).
 	MemTableBytes int64
+	BatchBytes    int
 }
 
 // Store is a sorted-by-key spill buffer backed by a temp Pebble LSM with
 // an explicit WRITING → FINALIZED → CLOSED state machine. See package
 // doc for the concurrency contract.
 type Store struct {
-	dir   string
-	cache *pebble.Cache
-	db    *pebble.DB
-	batch *pebble.Batch
+	dir        string
+	cache      *pebble.Cache
+	db         *pebble.DB
+	batch      *pebble.Batch
+	batchBytes int
 
 	// putMu serializes Put with the Finalize transition. The size-
 	// triggered mid-Put batch.Commit + Reset also runs under it, so
@@ -123,6 +125,9 @@ func NewWithOptions(workDir string, opts Options) (*Store, error) {
 	if opts.MemTableBytes > 0 {
 		memTableSize = uint64(opts.MemTableBytes)
 	}
+	if opts.BatchBytes <= 0 {
+		opts.BatchBytes = batchFlushBytes
+	}
 	cache := pebble.NewCache(blockCacheBytes)
 	pebbleOpts := &pebble.Options{
 		DisableWAL:                  true,
@@ -156,10 +161,11 @@ func NewWithOptions(workDir string, opts Options) (*Store, error) {
 		return nil, fmt.Errorf("streamsort: open pebble at %s: %w", dir, err)
 	}
 	return &Store{
-		dir:   dir,
-		cache: cache,
-		db:    db,
-		batch: db.NewBatch(),
+		dir:        dir,
+		cache:      cache,
+		db:         db,
+		batch:      db.NewBatch(),
+		batchBytes: opts.BatchBytes,
 	}, nil
 }
 
@@ -189,7 +195,7 @@ func (s *Store) Put(key, value []byte) error {
 	if err := s.batch.Set(key, value, nil); err != nil {
 		return fmt.Errorf("streamsort: batch.Set: %w", err)
 	}
-	if s.batch.Len() >= batchFlushBytes {
+	if s.batch.Len() >= s.batchBytes {
 		if err := s.batch.Commit(pebble.NoSync); err != nil {
 			return fmt.Errorf("streamsort: batch.Commit: %w", err)
 		}

@@ -43,6 +43,8 @@ const (
 	cancelEvery = 1024
 )
 
+var sorter = streamsort.Options{MemTableBytes: 16 << 20, BatchBytes: 16 << 20}
+
 type Options struct {
 	Version string
 	Args    []string
@@ -90,11 +92,11 @@ func Populate(ctx context.Context, cfg generator.Config, opts Options) (*generat
 		stored:   map[common.Hash]bool{},
 		streamed: map[common.Address]uint64{},
 	}
-	if p.accounts, err = streamsort.New(cfg.DBPath); err != nil {
+	if p.accounts, err = streamsort.NewWithOptions(cfg.DBPath, sorter); err != nil {
 		return nil, err
 	}
 	defer p.accounts.Close()
-	if p.codes, err = streamsort.New(cfg.DBPath); err != nil {
+	if p.codes, err = streamsort.NewWithOptions(cfg.DBPath, sorter); err != nil {
 		return nil, err
 	}
 	defer p.codes.Close()
@@ -550,7 +552,7 @@ type storage struct {
 }
 
 func (w *worker) drain(slots iter.Seq2[common.Hash, common.Hash]) (storage, error) {
-	store, err := streamsort.New(w.cfg.DBPath)
+	store, err := streamsort.NewWithOptions(w.cfg.DBPath, sorter)
 	if err != nil {
 		return storage{}, err
 	}
