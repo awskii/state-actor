@@ -37,10 +37,10 @@ func EachPart(do func(i int) error) error {
 			break
 		}
 		wg.Go(func() {
+			defer func() { <-slots }()
 			if errs[i] = do(i); errs[i] != nil {
 				failed.Store(true)
 			}
-			<-slots
 		})
 	}
 	wg.Wait()

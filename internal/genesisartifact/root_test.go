@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"math/rand/v2"
+	"runtime"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -83,5 +84,14 @@ func TestEachPart(t *testing.T) {
 		ends[3] <- nil
 		require.Equal(t, low, <-result)
 		require.EqualValues(t, 5, started.Load())
+	})
+}
+
+func TestEachPartGoexit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_ = ga.EachPart(func(int) error {
+			runtime.Goexit()
+			return nil
+		})
 	})
 }
