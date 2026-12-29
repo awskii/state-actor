@@ -57,8 +57,10 @@ func Verify(ctx context.Context, dir string, o VerifyOptions) (*Report, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if resolved, err := filepath.EvalSymlinks(dir); dir != "" && err == nil {
-		dir = resolved
+	_, statErr := os.Stat(dir)
+	dir, err := filepath.EvalSymlinks(dir)
+	if err = cmp.Or(err, statErr); err != nil {
+		return nil, err
 	}
 	m, err := readManifest(dir)
 	if err != nil {

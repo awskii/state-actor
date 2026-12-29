@@ -267,6 +267,22 @@ func TestVerifyDirectory(t *testing.T) {
 		_, err := ga.Verify(context.Background(), near+"/link/..", ga.VerifyOptions{})
 		require.NoError(t, err)
 	})
+	t.Run("dot-dot behind a directory without search permission", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads every file")
+		}
+		dir := vector(t).write(t)
+		child := filepath.Join(dir, "child")
+		require.NoError(t, os.Mkdir(child, 0o000))
+		t.Cleanup(func() { require.NoError(t, os.Chmod(child, 0o700)) })
+		path := child + "/.."
+		_, e := os.ReadDir(path)
+		require.ErrorIs(t, e, fs.ErrPermission)
+		r, err := ga.Verify(context.Background(), path, ga.VerifyOptions{})
+		if !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("ReadDir: permission denied, Verify: report=%t err=%v", r != nil, err)
+		}
+	})
 }
 
 func TestVerifyRejections(t *testing.T) {
