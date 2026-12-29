@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -259,6 +260,14 @@ func TestVerifyDirectory(t *testing.T) {
 		_, err := ga.Verify(context.Background(), link, ga.VerifyOptions{})
 		require.NoError(t, err)
 	})
+	t.Run("dot-dot behind a symlink", func(t *testing.T) {
+		near, far := vector(t).write(t), vector(t).write(t)
+		require.NoError(t, os.Mkdir(filepath.Join(far, "child"), 0o700))
+		require.NoError(t, os.Symlink(filepath.Join(far, "child"), filepath.Join(near, "link")))
+		require.NoError(t, os.WriteFile(filepath.Join(near, "manifest.json"), []byte("{}"), 0o600))
+		_, err := ga.Verify(context.Background(), near+"/link/..", ga.VerifyOptions{})
+		require.NoError(t, err)
+	})
 }
 
 func TestVerifyRejections(t *testing.T) {
@@ -429,6 +438,13 @@ func TestVerifyReaderFailures(t *testing.T) {
 	})
 	t.Run("not a directory", func(t *testing.T) {
 		r, err := ga.Verify(context.Background(), filepath.Join(vector(t).write(t), "code.bin"), ga.VerifyOptions{})
+		plain(t, r, err)
+		require.ErrorContains(t, err, "not a directory")
+	})
+	t.Run("named pipe", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "pipe")
+		require.NoError(t, syscall.Mkfifo(path, 0o600))
+		r, err := ga.Verify(context.Background(), path, ga.VerifyOptions{})
 		plain(t, r, err)
 		require.ErrorContains(t, err, "not a directory")
 	})

@@ -11,8 +11,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
+	"syscall"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -55,7 +55,15 @@ func Verify(ctx context.Context, dir string, o VerifyOptions) (*Report, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	m, err := readManifest(dir)
+	if info, err := os.Stat(dir); err == nil && !info.IsDir() {
+		return nil, &fs.PathError{Op: "open", Path: dir, Err: syscall.ENOTDIR}
+	}
+	base, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+	m, err := readManifest(base)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +74,7 @@ func Verify(ctx context.Context, dir string, o VerifyOptions) (*Report, error) {
 		if name == codeName {
 			magic = codeMagic
 		}
-		f, err := os.Open(filepath.Join(dir, name))
+		f, err := base.Open(name)
 		if err != nil {
 			return nil, err
 		}
@@ -130,11 +138,11 @@ func Verify(ctx context.Context, dir string, o VerifyOptions) (*Report, error) {
 	return r, nil
 }
 
-func readManifest(dir string) (*Manifest, error) {
+func readManifest(base *os.Root) (*Manifest, error) {
 	invalid := func(name, reason string) error {
 		return &Violation{Check: 1, File: name, Offset: -1, Reason: reason}
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := fs.ReadDir(base.FS(), ".")
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +151,7 @@ func readManifest(dir string) (*Manifest, error) {
 		if !slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == name }) {
 			return nil, invalid(name, "missing")
 		}
-		info, err := os.Lstat(filepath.Join(dir, name))
+		info, err := base.Lstat(name)
 		switch {
 		case err != nil:
 			return nil, err
@@ -152,7 +160,7 @@ func readManifest(dir string) (*Manifest, error) {
 		}
 		sizes[name] = uint64(info.Size())
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, ManifestName))
+	raw, err := base.ReadFile(ManifestName)
 	if err != nil {
 		return nil, err
 	}
