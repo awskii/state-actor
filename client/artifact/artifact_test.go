@@ -800,11 +800,13 @@ func TestConfigCanBeReused(t *testing.T) {
 func TestManifestIsNotOverwritten(t *testing.T) {
 	cfg := small(t)
 	path := filepath.Join(cfg.DBPath, ga.ManifestName)
+	var writeErr error
 	cfg.PreAlloc = []templates.PreAllocEntity{prealloc(2, account(1, nil), nil, func(yield func(common.Hash, common.Hash) bool) {
-		require.NoError(t, os.WriteFile(path, []byte("mine"), 0o600))
+		writeErr = os.WriteFile(path, []byte("mine"), 0o600)
 		yield(word(1), word(1))
 	})}
 	_, runErr := populate(context.Background(), cfg)
+	require.NoError(t, writeErr)
 	require.ErrorIs(t, runErr, fs.ErrExist)
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)

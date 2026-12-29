@@ -699,4 +699,19 @@ func TestStoreSmallBuffers(t *testing.T) {
 	if next != n {
 		t.Fatalf("%d entries, want %d", next, n)
 	}
+	for _, c := range []struct{ option, threshold int }{{0, batchFlushBytes}, {1 << 20, 1 << 20}} {
+		s, err := NewWithOptions(t.TempDir(), Options{BatchBytes: c.option})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer s.Close()
+		for i, pending := range []uint32{1, 0} {
+			if err := s.Put([]byte{byte(i)}, make([]byte, c.threshold/2)); err != nil {
+				t.Fatalf("Put: %v", err)
+			}
+			if got := s.batch.Count(); got != pending {
+				t.Fatalf("BatchBytes %d, put %d: %d entries pending, want %d", c.option, i+1, got, pending)
+			}
+		}
+	}
 }
