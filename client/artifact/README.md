@@ -60,9 +60,11 @@ from the record layout and are estimates, not measurements:
 
 Free space must cover these together with the artifact itself.
 
-`PreAlloc` iterators are streamed, so their slot count does not change the memory use. A drawn contract and a
-`GenesisStorage` map are held whole, up to four of them at a time. A giant costs one byte of memory per slot while it is
-sorted (`autofill.Giant.Sorted`).
+`PreAlloc` iterators are streamed, so their slot count does not change the memory use. The caller's `GenesisStorage`
+maps stay in memory for the whole run. The decoded slots of a drawn contract or of such a map (96 B per slot) are in
+memory only while that account is written, for at most four accounts at a time. A giant costs one byte of memory per
+slot while it is sorted, and up to two sorted ranges of about 2^20 slots are in memory too, at 40 B per slot
+(`autofill.Giant.Sorted`).
 
 ## Concurrency
 
