@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -634,12 +635,22 @@ func TestPopulateFailsBeforeItWrites(t *testing.T) {
 
 func TestPopulateLeavesNoManifestOnFailure(t *testing.T) {
 	cfg := small(t)
-	require.NoError(t, os.MkdirAll(cfg.DBPath, 0o755))
-	cfg.PreAlloc = []templates.PreAllocEntity{prealloc(2, account(1, nil), nil, func(yield func(common.Hash, common.Hash) bool) {
+	lazy := &templates.LazyCode{Size: 1, Make: func() []byte {
 		require.NoError(t, os.WriteFile(filepath.Join(cfg.DBPath, "state.f.bin"), nil, 0o600))
-		yield(word(1), word(1))
-	})}
+		return []byte{0x60}
+	}}
+	cfg.PreAlloc = []templates.PreAllocEntity{{Address: address(2), Account: account(1, nil), LazyCode: lazy}}
 	require.ErrorIs(t, refused(t, cfg, "state.f.bin"), fs.ErrExist)
+}
+
+func TestPopulateReturnsTheFirstError(t *testing.T) {
+	cfg := small(t)
+	for i := range 200 {
+		cfg.GenesisAccounts[address(byte(i+3))] = account(1, nil)
+	}
+	cfg.PreAlloc = []templates.PreAllocEntity{prealloc(2, account(1, nil), nil,
+		pairs([2]common.Hash{word(1), word(1)}, [2]common.Hash{word(1), word(2)}))}
+	require.NotErrorIs(t, refused(t, cfg, "repeat a key"), context.Canceled)
 }
 
 type hook struct {
@@ -651,12 +662,12 @@ func (h hook) Err() error { return h.err() }
 
 func canceled(t *testing.T, cfg generator.Config, after int, once string) {
 	t.Helper()
-	calls := 0
+	var calls atomic.Int64
 	ctx := hook{Context: context.Background(), err: func() error {
 		if _, err := os.Stat(filepath.Join(cfg.DBPath, once)); once != "" && err != nil {
 			return nil
 		}
-		if calls++; calls > after {
+		if calls.Add(1) > int64(after) {
 			return context.Canceled
 		}
 		return nil

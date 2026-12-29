@@ -645,3 +645,30 @@ func TestCursorRoundRobin(t *testing.T) {
 		}
 	}
 }
+
+func TestCursorSeekGE(t *testing.T) {
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+	for _, k := range []string{"a1", "b1", "b2", "c1"} {
+		if err := s.Put([]byte(k), nil); err != nil {
+			t.Fatalf("Put: %v", err)
+		}
+	}
+	c, err := s.NewCursor()
+	if err != nil {
+		t.Fatalf("NewCursor: %v", err)
+	}
+	defer c.Close()
+	for seek, want := range map[string]string{"b": "b1", "b2": "b2", "a": "a1", "d": ""} {
+		got := ""
+		if c.SeekGE([]byte(seek)) {
+			got = string(c.Key())
+		}
+		if got != want {
+			t.Fatalf("SeekGE(%q) = %q, want %q", seek, got, want)
+		}
+	}
+}

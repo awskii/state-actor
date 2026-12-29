@@ -350,6 +350,8 @@ func (c *Cursor) Valid() bool { return c.iter.Valid() }
 // Next advances one entry and reports whether the new position is valid.
 func (c *Cursor) Next() bool { return c.iter.Next() }
 
+func (c *Cursor) SeekGE(key []byte) bool { return c.iter.SeekGE(key) }
+
 // Key / Value return the current entry. They alias Pebble's buffers and are
 // only valid until the next Next/Close — copy if retained.
 func (c *Cursor) Key() []byte   { return c.iter.Key() }

@@ -3,6 +3,7 @@ package artifact
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -15,6 +16,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -54,12 +57,20 @@ type producer struct {
 	streamed        map[common.Address]uint64
 	giants          []*autofill.Giant
 	sequence        uint64
-	written         int64
+	written         atomic.Int64
+	heavy           sync.Mutex
+}
 
-	storage      *trie.StackTrie
-	meter        *progress.SlotWorker
-	slots        uint64
-	storageBytes uint64
+type worker struct {
+	*producer
+	stop                context.Context
+	storage             *trie.StackTrie
+	meter               *progress.SlotWorker
+	slots, storageBytes uint64
+}
+
+func (w *worker) canceled() error {
+	return cmp.Or(w.ctx.Err(), w.stop.Err())
 }
 
 func Populate(ctx context.Context, cfg generator.Config, opts Options) (*generator.Stats, error) {
@@ -78,8 +89,6 @@ func Populate(ctx context.Context, cfg generator.Config, opts Options) (*generat
 		stats:    &generator.Stats{},
 		stored:   map[common.Hash]bool{},
 		streamed: map[common.Address]uint64{},
-		storage:  trie.NewStackTrie(nil),
-		meter:    cfg.Progress.SlotMeter().Worker(),
 	}
 	if p.accounts, err = streamsort.New(cfg.DBPath); err != nil {
 		return nil, err
@@ -118,9 +127,7 @@ func Populate(ctx context.Context, cfg generator.Config, opts Options) (*generat
 	for _, sum := range m.Parts {
 		records += sum.Bytes - framing
 	}
-	p.stats.StorageSlotsCreated = int(p.slots)
-	p.stats.StorageBytes = p.storageBytes
-	p.stats.AccountBytes = records - p.storageBytes
+	p.stats.AccountBytes = records - p.stats.StorageBytes
 	p.stats.TotalBytes = p.stats.AccountBytes + p.stats.StorageBytes + p.stats.CodeBytes
 	p.stats.DBWriteTime = time.Since(written)
 	return p.stats, nil
@@ -379,22 +386,39 @@ func (p *producer) writeCodes(name string) (ga.FileSum, error) {
 }
 
 func (p *producer) writeParts(names []string) (sums [16]ga.FileSum, root common.Hash, err error) {
-	accounts, err := p.accounts.NewCursor()
-	if err != nil {
+	if err := p.accounts.Finalize(); err != nil {
 		return sums, root, err
 	}
-	defer accounts.Close()
-	state := trie.NewStackTrie(nil)
+	stop, cancel := context.WithCancelCause(p.ctx)
+	defer cancel(nil)
+	meter := p.cfg.Progress.SlotMeter()
+	var workers [16]*worker
+	var tries [16]*ga.PartTrie
+	var wg sync.WaitGroup
 	for i, name := range names {
-		if sums[i], err = p.writePart(name, byte(i), accounts, state); err != nil {
-			return sums, root, err
-		}
+		w := &worker{producer: p, stop: stop, storage: trie.NewStackTrie(nil), meter: meter.Worker()}
+		workers[i], tries[i] = w, ga.NewPartTrie(byte(i))
+		wg.Go(func() {
+			var err error
+			if sums[i], err = w.writePart(name, byte(i), tries[i]); err != nil {
+				cancel(err)
+			}
+		})
 	}
-	return sums, state.Hash(), accounts.Err()
+	wg.Wait()
+	if err := context.Cause(stop); err != nil {
+		return sums, root, err
+	}
+	for _, w := range workers {
+		p.stats.StorageSlotsCreated += int(w.slots)
+		p.stats.StorageBytes += w.storageBytes
+	}
+	root, err = ga.StateRoot(&tries)
+	return sums, root, err
 }
 
-func (p *producer) writePart(name string, nibble byte, accounts *streamsort.Cursor, state *trie.StackTrie) (ga.FileSum, error) {
-	out, err := p.create(name)
+func (w *worker) writePart(name string, nibble byte, state *ga.PartTrie) (ga.FileSum, error) {
+	out, err := w.create(name)
 	if err != nil {
 		return ga.FileSum{}, err
 	}
@@ -403,10 +427,15 @@ func (p *producer) writePart(name string, nibble byte, accounts *streamsort.Curs
 	if err != nil {
 		return ga.FileSum{}, err
 	}
-	total := int64(p.stats.AccountsCreated + p.stats.ContractsCreated)
+	accounts, err := w.accounts.NewCursor()
+	if err != nil {
+		return ga.FileSum{}, err
+	}
+	defer accounts.Close()
+	total := int64(w.stats.AccountsCreated + w.stats.ContractsCreated)
 	var last common.Hash
-	for ; accounts.Valid() && accounts.Key()[0]>>4 == nibble; accounts.Next() {
-		if err := p.ctx.Err(); err != nil {
+	for accounts.SeekGE([]byte{nibble << 4}); accounts.Valid() && accounts.Key()[0]>>4 == nibble; accounts.Next() {
+		if err := w.canceled(); err != nil {
 			return ga.FileSum{}, err
 		}
 		addrHash := common.BytesToHash(accounts.Key()[:common.HashLength])
@@ -415,15 +444,17 @@ func (p *producer) writePart(name string, nibble byte, accounts *streamsort.Curs
 			return ga.FileSum{}, fmt.Errorf("account %s appears twice", r.address)
 		}
 		last = addrHash
-		leaf, err := p.writeAccount(part, addrHash, &r)
+		leaf, err := w.writeAccount(part, addrHash, &r)
 		if err != nil {
 			return ga.FileSum{}, err
 		}
 		if err := state.Update(addrHash[:], leaf); err != nil {
 			return ga.FileSum{}, err
 		}
-		p.written++
-		p.cfg.Progress.Tick(p.written, total, "accounts")
+		w.cfg.Progress.Tick(w.written.Add(1), total, "accounts")
+	}
+	if err := accounts.Err(); err != nil {
+		return ga.FileSum{}, err
 	}
 	sum, err := part.Close()
 	if err != nil {
@@ -432,43 +463,50 @@ func (p *producer) writePart(name string, nibble byte, accounts *streamsort.Curs
 	return sum, out.close()
 }
 
-func (p *producer) writeAccount(part *ga.PartWriter, addrHash common.Hash, r *record) ([]byte, error) {
+func (w *worker) writeAccount(part *ga.PartWriter, addrHash common.Hash, r *record) ([]byte, error) {
+	if r.source != inline {
+		w.heavy.Lock()
+		defer w.heavy.Unlock()
+		if err := w.canceled(); err != nil {
+			return nil, err
+		}
+	}
 	count := uint64(len(r.slots))
 	var drained storage
 	switch r.source {
 	case fromPreAlloc:
 		var err error
-		if drained, err = p.drain(p.cfg.PreAlloc[r.index].Storage); err != nil {
+		if drained, err = w.drain(w.cfg.PreAlloc[r.index].Storage); err != nil {
 			return nil, err
 		}
 		defer drained.store.Close()
 		count = drained.nonZero
 	case fromGiant:
-		count = p.giants[r.index].Slots
+		count = w.giants[r.index].Slots
 	}
 	if err := part.Account(addrHash, ga.Account{Address: r.address, Nonce: r.nonce, Balance: &r.balance, Code: r.code, SlotCount: count}); err != nil {
 		return nil, err
 	}
 
-	p.storage.Reset()
+	w.storage.Reset()
 	emit := func(hash, key, value common.Hash) error {
-		if p.slots%cancelEvery == 0 {
-			if err := p.ctx.Err(); err != nil {
+		if w.slots%cancelEvery == 0 {
+			if err := w.canceled(); err != nil {
 				return err
 			}
 		}
-		p.slots++
-		p.meter.Slot()
+		w.slots++
+		w.meter.Slot()
 		if err := part.Slot(hash, key, value); err != nil {
 			return err
 		}
 		trimmed := common.TrimLeftZeroes(value[:])
-		p.storageBytes += uint64(common.HashLength + 1 + len(trimmed))
+		w.storageBytes += uint64(common.HashLength + 1 + len(trimmed))
 		leaf, err := rlp.EncodeToBytes(trimmed)
 		if err != nil {
 			return err
 		}
-		return p.storage.Update(hash[:], leaf)
+		return w.storage.Update(hash[:], leaf)
 	}
 	switch r.source {
 	case inline:
@@ -483,7 +521,7 @@ func (p *producer) writeAccount(part *ga.PartWriter, addrHash common.Hash, r *re
 		}
 	case fromGiant:
 		var err error
-		p.giants[r.index].Sorted(func(hash, key, value common.Hash) bool {
+		w.giants[r.index].Sorted(func(hash, key, value common.Hash) bool {
 			err = emit(hash, key, value)
 			return err == nil
 		})
@@ -492,7 +530,7 @@ func (p *producer) writeAccount(part *ga.PartWriter, addrHash common.Hash, r *re
 		}
 	}
 
-	root := p.storage.Hash()
+	root := w.storage.Hash()
 	if r.root != (common.Hash{}) && r.root != root {
 		return nil, fmt.Errorf("account %s: StorageRoot %s, the storage gives %s", r.address, r.root, root)
 	}
@@ -511,15 +549,15 @@ type storage struct {
 	put, nonZero uint64
 }
 
-func (p *producer) drain(slots iter.Seq2[common.Hash, common.Hash]) (storage, error) {
-	store, err := streamsort.New(p.cfg.DBPath)
+func (w *worker) drain(slots iter.Seq2[common.Hash, common.Hash]) (storage, error) {
+	store, err := streamsort.New(w.cfg.DBPath)
 	if err != nil {
 		return storage{}, err
 	}
 	s := storage{store: store}
 	slots(func(key, value common.Hash) bool {
 		if s.put%cancelEvery == 0 {
-			if err = p.ctx.Err(); err != nil {
+			if err = w.canceled(); err != nil {
 				return false
 			}
 		}
