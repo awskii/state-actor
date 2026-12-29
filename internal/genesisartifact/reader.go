@@ -300,8 +300,12 @@ func (d *dataReader) finish(countsMatch bool) error {
 	if err := d.sameSize(); err != nil {
 		return err
 	}
+	field := d.size - trailerSize
+	if d.rem() == 0 {
+		field += 8
+	}
 	if d.rem() != 0 || !countsMatch {
-		return d.invalid(4, d.size-trailerSize, "the trailer counts differ from the entries")
+		return d.invalid(4, field, "the trailer counts differ from the entries")
 	}
 	d.crc.Write(d.tail[:16])
 	if got, want := d.crc.Sum32(), binary.BigEndian.Uint32(d.tail[16:]); got != want {
@@ -394,7 +398,7 @@ func (v *verifier) reference(d *dataReader, at uint64, address common.Address, c
 	case !found:
 		bad = d.invalid(5, at, "account %s: code %s is not in %s", address, codeHash, codeName)
 	case v.codes[i].size != size:
-		bad = d.invalid(5, at, "account %s: codeSize %d, the code has %d bytes", address, size, v.codes[i].size)
+		bad = d.invalid(5, at+1+common.HashLength, "account %s: codeSize %d, the code has %d bytes", address, size, v.codes[i].size)
 	default:
 		v.codes[i].referenced = true
 	}
@@ -516,12 +520,13 @@ func (v *verifier) storageRoot(d *dataReader, address common.Address, slots uint
 		if err := d.read(slot[:]); err != nil {
 			return common.Hash{}, err
 		}
+		valueAt := d.offset
 		value, err := d.uint(32)
 		if err != nil {
 			return common.Hash{}, err
 		}
 		if len(value) == 0 {
-			return common.Hash{}, d.invalid(3, at, "account %s slot %s: zero value", address, slot)
+			return common.Hash{}, d.invalid(3, valueAt, "account %s slot %s: zero value", address, slot)
 		}
 		key := crypto.Keccak256Hash(slot[:])
 		if i > 0 && key.Cmp(last) <= 0 {

@@ -373,7 +373,7 @@ func TestVerifyRejections(t *testing.T) {
 		{"wide slotCount", eoaAs("0101 00 00 09" + ones(9)), 3, p6, 165, "uint of 9 bytes in a field of 8"},
 		{"wide codeSize", with(edited("01050102", "05"+ones(5)+"0102"), 2, 2), 3, p6, 68, "uint of 5 bytes in a field of 4"},
 		{"wide value", with(edited("020100", "21"+ones(33)), 2, 2), 3, p6, 138, "uint of 33 bytes in a field of 32"},
-		{"zero value", with(contractHead+"0102"+slot0+"00"+entry1+eoa, 2, 2), 3, p6, 72, "zero value"},
+		{"zero value", with(contractHead+"0102"+slot0+"00"+entry1+eoa, 2, 2), 3, p6, 104, "zero value"},
 		{"empty account", eoaAs("00 00 00 00"), 3, p6, 141, "is empty"},
 		{"unknown kind", eoaAs("0101 00 03 00"), 3, p6, 164, "unknown code kind 3"},
 		{"codeSize 0", with(edited("01050102", "000102"), 2, 2), 3, p6, 68, "codeSize 0 is not from 1 to 16777216"},
@@ -398,10 +398,10 @@ func TestVerifyRejections(t *testing.T) {
 		{"codes do not fit", withCodes(record(long), 2, 5), 3, code, 44, "1 more codes do not fit after this one"},
 
 		{"accountCount low", with(contract+eoa, 1, 2), 4, p6, 174, "the trailer counts differ from the entries"},
-		{"partSlotCount high", with(contract+eoa, 2, 3), 4, p6, 174, "the trailer counts differ"},
+		{"partSlotCount high", with(contract+eoa, 2, 3), 4, p6, 182, "the trailer counts differ"},
 		{"bytes after the entries", with(contract+eoa+zeros(3), 2, 2), 4, p6, 177, "the trailer counts differ"},
 		{"codeCount low", withCodes(codeRecord, 0, 5), 4, code, 51, "the trailer counts differ"},
-		{"codeBytes low", withCodes(codeRecord, 1, 4), 4, code, 51, "the trailer counts differ"},
+		{"codeBytes low", withCodes(codeRecord, 1, 4), 4, code, 59, "the trailer counts differ"},
 		{"part crc", flip(p6), 4, p6, 190, "crc 0xc5076322, the content has 0xc5076323"},
 		{"empty part crc", flip("state.f.bin"), 4, "state.f.bin", 28, "crc"},
 		{"code crc", flip(code), 4, code, 67, "crc"},
@@ -409,8 +409,8 @@ func TestVerifyRejections(t *testing.T) {
 		{"code digest", digest(code), 4, code, -1, "the manifest says"},
 
 		{"no code entry", withCodes("", 0, 0), 5, p6, 35, "is not in code.bin"},
-		{"other codeSize", with(edited("01050102", "01060102"), 2, 2), 5, p6, 35, "codeSize 6, the code has 5 bytes"},
-		{"largest codeSize", with(edited("01050102", "04010000000102"), 2, 2), 5, p6, 35, "codeSize 16777216"},
+		{"other codeSize", with(edited("01050102", "01060102"), 2, 2), 5, p6, 68, "codeSize 6, the code has 5 bytes"},
+		{"largest codeSize", with(edited("01050102", "04010000000102"), 2, 2), 5, p6, 68, "codeSize 16777216"},
 		{"code named by no account", with(eoa, 1, 0), 5, code, 12, "is named by no account"},
 		{"framing of every file comes first", func(a *artifact) {
 			a.put(code, codes(t, codeHashHex+"0105 6001600056", 1, 5))
