@@ -179,7 +179,7 @@ func codeFile(entries ...[]byte) []byte {
 	}
 	content := []byte("ETHCODES\x00\x01\x00\x01")
 	var total uint64
-	for _, hash := range byHash(slices.Collect(maps.Keys(hashed))) {
+	for _, hash := range slices.SortedFunc(maps.Keys(hashed), common.Hash.Cmp) {
 		body := hashed[hash]
 		content = append(append(content, hash[:]...), 1, byte(len(body)))
 		content = append(content, body...)
@@ -221,9 +221,9 @@ func rejections(artifacts map[string]built) []rejection {
 	longCoded[0].code = long
 
 	var full []string
-	for i, name := range ga.DataNames()[1:] {
+	for _, name := range ga.DataNames()[1:] {
 		if len(amsterdam.files[name]) > 32 {
-			full = append(full, ga.DataNames()[i+1])
+			full = append(full, name)
 		}
 	}
 

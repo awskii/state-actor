@@ -61,19 +61,18 @@ func Verify(ctx context.Context, dir string, o VerifyOptions) (*Report, error) {
 	}
 	sums := append([]FileSum{m.Code}, m.Parts[:]...)
 	files := make([]*dataReader, len(sums))
-	defer func() {
-		for _, d := range files {
-			if d != nil {
-				d.f.Close()
-			}
-		}
-	}()
 	for i, name := range DataNames() {
 		magic := partMagic
 		if name == codeName {
 			magic = codeMagic
 		}
-		if files[i], err = openData(dir, name, magic, sums[i]); err != nil {
+		f, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		files[i] = &dataReader{name: name, f: f, size: sums[i].Bytes, digest: sums[i].Digest, offset: headerSize}
+		if err := files[i].frame(magic); err != nil {
 			return nil, err
 		}
 	}
@@ -118,15 +117,13 @@ func Verify(ctx context.Context, dir string, o VerifyOptions) (*Report, error) {
 	if root == (common.Hash{}) {
 		claimedRoot = nil
 	}
-	for _, err := range []error{
+	if err := cmp.Or(
 		claim(6, "header.stateRoot", r.StateRoot, claimedRoot),
 		claim(7, "header.hash", r.BlockHash, m.Header.Hash),
 		claim(8, "the expected block hash", r.BlockHash, o.BlockHash),
 		claim(8, "the expected configDigest", r.ConfigDigest, o.ConfigDigest),
-	} {
-		if err != nil {
-			return nil, err
-		}
+	); err != nil {
+		return nil, err
 	}
 	r.Anchored = o.BlockHash != nil && o.ConfigDigest != nil
 	r.Refused = o.RequireAnchor && !r.Anchored
@@ -184,15 +181,6 @@ type dataReader struct {
 	crc          hash.Hash32
 	entries      crypto.KeccakState
 	scratch      [32]byte
-}
-
-func openData(dir, name, magic string, sum FileSum) (*dataReader, error) {
-	f, err := os.Open(filepath.Join(dir, name))
-	if err != nil {
-		return nil, err
-	}
-	d := &dataReader{name: name, f: f, size: sum.Bytes, digest: sum.Digest, offset: headerSize}
-	return d, d.frame(magic)
 }
 
 func (d *dataReader) invalid(check int, offset uint64, format string, args ...any) *Violation {

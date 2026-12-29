@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -92,7 +93,7 @@ func verified(t *testing.T, cfg generator.Config, fork string, root common.Hash)
 	return r
 }
 
-func golden(t *testing.T, cfg generator.Config, assert func(*testing.T, string, generator.Config, func(context.Context, generator.Config) (*generator.Stats, error)), root common.Hash) {
+func golden(t *testing.T, name string, cfg generator.Config, assert func(*testing.T, string, generator.Config, func(context.Context, generator.Config) (*generator.Stats, error)), root common.Hash) {
 	t.Helper()
 	var used generator.Config
 	var stats *generator.Stats
@@ -106,14 +107,36 @@ func golden(t *testing.T, cfg generator.Config, assert func(*testing.T, string, 
 	r := verified(t, used, "prague", root)
 	require.Equal(t, uint64(stats.AccountsCreated+stats.ContractsCreated), r.Accounts)
 	require.Equal(t, uint64(stats.StorageSlotsCreated), r.Slots)
+
+	raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "genesisartifact", "testdata", "conformance", "producer.json"))
+	require.NoError(t, err)
+	type vector struct {
+		Name                               string
+		Header                             map[string]any
+		HeaderRLP                          hexutil.Bytes
+		StateRoot, BlockHash, ConfigDigest common.Hash
+	}
+	var cases []vector
+	require.NoError(t, json.Unmarshal(raw, &cases))
+	require.Len(t, cases, 2)
+	i := slices.IndexFunc(cases, func(c vector) bool { return c.Name == name })
+	require.NotEqual(t, -1, i)
+	want := cases[i]
+	m := decoded(t, used.DBPath)
+	require.Equal(t, want.Header, m["header"])
+	require.Equal(t, want.ConfigDigest.Hex(), m["configDigest"])
+	require.Equal(t, want.StateRoot, stats.StateRoot)
+	require.Equal(t, want.StateRoot.Hex(), want.Header["stateRoot"])
+	require.Equal(t, want.BlockHash.Hex(), want.Header["hash"])
+	require.Equal(t, want.BlockHash, crypto.Keccak256Hash(want.HeaderRLP))
 }
 
 func TestGoldenStateRoot(t *testing.T) {
-	golden(t, e2e_testing.GoldenStateRootCfg(target(t)), e2e_testing.AssertGoldenStateRoot, entitygen.CanonicalOsakaMPTRoot)
+	golden(t, "golden", e2e_testing.GoldenStateRootCfg(target(t)), e2e_testing.AssertGoldenStateRoot, entitygen.CanonicalOsakaMPTRoot)
 }
 
 func TestGoldenGiantRoot(t *testing.T) {
-	golden(t, e2e_testing.GoldenGiantRootCfg(target(t)), e2e_testing.AssertGoldenGiantRoot, e2e_testing.GoldenGiantRoot)
+	golden(t, "golden-giant", e2e_testing.GoldenGiantRootCfg(target(t)), e2e_testing.AssertGoldenGiantRoot, e2e_testing.GoldenGiantRoot)
 }
 
 type want struct {

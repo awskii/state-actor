@@ -176,14 +176,9 @@ func positives() []positive {
 	}
 }
 
-func byHash(keys []common.Hash) []common.Hash {
-	slices.SortFunc(keys, common.Hash.Cmp)
-	return keys
-}
-
 func rootOf(leaves map[common.Hash][]byte) common.Hash {
 	t := trie.NewStackTrie(nil)
-	for _, key := range byHash(slices.Collect(maps.Keys(leaves))) {
+	for _, key := range slices.SortedFunc(maps.Keys(leaves), common.Hash.Cmp) {
 		check(t.Update(key[:], leaves[key]))
 	}
 	return t.Hash()
@@ -231,7 +226,7 @@ func build(p positive) built {
 		for slot := range a.storage {
 			slots[crypto.Keccak256Hash(slot[:])] = slot
 		}
-		for _, hash := range byHash(slices.Collect(maps.Keys(slots))) {
+		for _, hash := range slices.SortedFunc(maps.Keys(slots), common.Hash.Cmp) {
 			check(w.Slot(hash, slots[hash], a.storage[slots[hash]]))
 		}
 	}
@@ -245,7 +240,7 @@ func build(p positive) built {
 	}
 	var code bytes.Buffer
 	cw := must(ga.NewCodeWriter(&code))
-	for _, hash := range byHash(slices.Collect(maps.Keys(codes))) {
+	for _, hash := range slices.SortedFunc(maps.Keys(codes), common.Hash.Cmp) {
 		check(cw.Code(hash, codes[hash]))
 	}
 	m.Code = must(cw.Close())
@@ -310,7 +305,7 @@ func (b built) expected() expected {
 			StorageRoot: storageRoot(a.storage),
 			Slots:       []slotValue{},
 		}
-		for _, slot := range byHash(slices.Collect(maps.Keys(a.storage))) {
+		for _, slot := range slices.SortedFunc(maps.Keys(a.storage), common.Hash.Cmp) {
 			value := a.storage[slot]
 			d.Slots = append(d.Slots, slotValue{slot, (*hexutil.Big)(value.Big())})
 		}

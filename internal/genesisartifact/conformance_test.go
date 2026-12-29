@@ -151,15 +151,15 @@ func applied(t *testing.T, base string, files map[string]any) string {
 	return dir
 }
 
-func rejectionCases(t *testing.T) []fixtureRejection {
+func fixtureCases[T any](t *testing.T, name string) []T {
 	t.Helper()
-	var cases []fixtureRejection
-	fixtureJSON(t, "rejections.json", &cases)
+	var cases []T
+	fixtureJSON(t, name, &cases)
 	return cases
 }
 
 func TestConformanceRejections(t *testing.T) {
-	for _, c := range rejectionCases(t) {
+	for _, c := range fixtureCases[fixtureRejection](t, "rejections.json") {
 		t.Run(c.Name, func(t *testing.T) {
 			r, err := ga.Verify(context.Background(), applied(t, c.Base, c.Files), ga.VerifyOptions{})
 			var v *ga.Violation
@@ -170,15 +170,8 @@ func TestConformanceRejections(t *testing.T) {
 	}
 }
 
-func anchorCases(t *testing.T) []fixtureAnchor {
-	t.Helper()
-	var cases []fixtureAnchor
-	fixtureJSON(t, "anchors.json", &cases)
-	return cases
-}
-
 func TestConformanceAnchors(t *testing.T) {
-	for _, c := range anchorCases(t) {
+	for _, c := range fixtureCases[fixtureAnchor](t, "anchors.json") {
 		t.Run(c.Name, func(t *testing.T) {
 			r, err := ga.Verify(context.Background(), artifactDir(c.Artifact), ga.VerifyOptions{
 				BlockHash: c.BlockHash, ConfigDigest: c.ConfigDigest, RequireAnchor: c.RequireAnchor})
@@ -199,7 +192,7 @@ func TestConformanceAnchors(t *testing.T) {
 func TestConformanceRejectionCoverage(t *testing.T) {
 	targets := map[int]bool{}
 	names := map[string]bool{}
-	for _, c := range rejectionCases(t) {
+	for _, c := range fixtureCases[fixtureRejection](t, "rejections.json") {
 		require.NotEmpty(t, c.Check, c.Name)
 		require.NotEmpty(t, c.Change, c.Name)
 		require.False(t, names[c.Name], "%s is there twice", c.Name)
@@ -208,7 +201,7 @@ func TestConformanceRejectionCoverage(t *testing.T) {
 	for check := 1; check <= 7; check++ {
 		require.True(t, targets[check], "no rejection targets check %d", check)
 	}
-	require.True(t, slices.ContainsFunc(anchorCases(t), func(a fixtureAnchor) bool { return !a.Valid }), "no anchor case targets check 8")
+	require.True(t, slices.ContainsFunc(fixtureCases[fixtureAnchor](t, "anchors.json"), func(a fixtureAnchor) bool { return !a.Valid }), "no anchor case targets check 8")
 	for example, name := range map[string]string{
 		"a reserved trie": "reserved-trie", "an unknown hashFn": "unknown-hashfn", "an unknown kind": "unknown-kind",
 		"two non-empty parts swapped": "non-empty-parts-swapped", "entries cut off": "entries-cut-off",

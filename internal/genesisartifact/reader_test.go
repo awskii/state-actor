@@ -113,14 +113,9 @@ func vector(t *testing.T) *artifact {
 	return a
 }
 
-func verify(t *testing.T, dir string, o ga.VerifyOptions) (*ga.Report, error) {
-	t.Helper()
-	return ga.Verify(context.Background(), dir, o)
-}
-
 func violation(t *testing.T, dir string, o ga.VerifyOptions, check int, file string, offset int64, reason string) {
 	t.Helper()
-	r, err := verify(t, dir, o)
+	r, err := ga.Verify(context.Background(), dir, o)
 	var v *ga.Violation
 	require.ErrorAs(t, err, &v)
 	require.Nil(t, r)
@@ -156,7 +151,16 @@ func TestVerifyVector(t *testing.T) {
 	a := vector(t)
 	for name, crc := range map[string]string{"state.6.bin": "c5076323", "code.bin": "6c461438", "state.0.bin": "fe63c9c3"} {
 		require.Equal(t, unhex(t, crc), a.files[name][len(a.files[name])-4:], name)
+		data, err := os.ReadFile(filepath.Join(artifactDir("spec-5.4"), name))
+		require.NoError(t, err)
+		require.Equal(t, a.files[name], data, name)
 	}
+	require.Equal(t, "0xf05f44b2ae0a5f271e46dc0cdb6e7dc73226847454224286dc7d79172c07cba7", a.manifest["parts"].([]any)[6].(obj)["digest"])
+	require.Equal(t, "0x1b1980d07b2404475784566876fad48119e7897651026e5b056a1d0df458c16e", a.manifest["code"].(obj)["digest"])
+	require.Equal(t, "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470", a.manifest["parts"].([]any)[0].(obj)["digest"])
+	require.Len(t, a.files["state.6.bin"], 194)
+	require.Len(t, a.files["code.bin"], 71)
+	require.Len(t, a.files["state.0.bin"], 32)
 
 	storage := common.HexToHash(specStorage)
 	require.Equal(t, common.HexToHash(specRoot), oracle(t, map[common.Hash][]byte{
@@ -166,7 +170,7 @@ func TestVerifyVector(t *testing.T) {
 			Nonce: 1, Balance: uint256.NewInt(1e18), Root: types.EmptyRootHash, CodeHash: types.EmptyCodeHash[:]}),
 	}))
 
-	r, err := verify(t, a.write(t), ga.VerifyOptions{})
+	r, err := ga.Verify(context.Background(), a.write(t), ga.VerifyOptions{})
 	require.NoError(t, err)
 	require.Equal(t, &ga.Report{
 		StateRoot:    common.HexToHash(specRoot),
@@ -192,7 +196,7 @@ func TestVerifyClaims(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := vector(t)
 			edit(a)
-			r, err := verify(t, a.write(t), ga.VerifyOptions{BlockHash: &block})
+			r, err := ga.Verify(context.Background(), a.write(t), ga.VerifyOptions{BlockHash: &block})
 			require.NoError(t, err)
 			require.Equal(t, block, r.BlockHash)
 			require.Equal(t, common.HexToHash(specRoot), r.StateRoot)
@@ -246,13 +250,13 @@ func TestVerifyDirectory(t *testing.T) {
 		dir := vector(t).write(t)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "state.10.bin"), []byte("x"), 0o600))
 		require.NoError(t, os.Symlink("nowhere", filepath.Join(dir, "notes")))
-		_, err := verify(t, dir, ga.VerifyOptions{})
+		_, err := ga.Verify(context.Background(), dir, ga.VerifyOptions{})
 		require.NoError(t, err)
 	})
 	t.Run("artifact directory behind a symlink", func(t *testing.T) {
 		link := filepath.Join(t.TempDir(), "link")
 		require.NoError(t, os.Symlink(vector(t).write(t), link))
-		_, err := verify(t, link, ga.VerifyOptions{})
+		_, err := ga.Verify(context.Background(), link, ga.VerifyOptions{})
 		require.NoError(t, err)
 	})
 }
@@ -419,12 +423,12 @@ func TestVerifyRejections(t *testing.T) {
 
 func TestVerifyReaderFailures(t *testing.T) {
 	t.Run("no directory", func(t *testing.T) {
-		r, err := verify(t, filepath.Join(t.TempDir(), "none"), ga.VerifyOptions{})
+		r, err := ga.Verify(context.Background(), filepath.Join(t.TempDir(), "none"), ga.VerifyOptions{})
 		plain(t, r, err)
 		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
 	t.Run("not a directory", func(t *testing.T) {
-		r, err := verify(t, filepath.Join(vector(t).write(t), "code.bin"), ga.VerifyOptions{})
+		r, err := ga.Verify(context.Background(), filepath.Join(vector(t).write(t), "code.bin"), ga.VerifyOptions{})
 		plain(t, r, err)
 		require.ErrorContains(t, err, "not a directory")
 	})
@@ -437,7 +441,7 @@ func TestVerifyReaderFailures(t *testing.T) {
 			path := filepath.Join(dir, name)
 			require.NoError(t, os.Chmod(path, 0))
 			t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
-			r, err := verify(t, dir, ga.VerifyOptions{})
+			r, err := ga.Verify(context.Background(), dir, ga.VerifyOptions{})
 			plain(t, r, err)
 			require.ErrorIs(t, err, fs.ErrPermission)
 		})
@@ -528,8 +532,6 @@ func TestVerifyEntryNamesAreExact(t *testing.T) {
 	}
 	require.NotContains(t, names, "state.a.bin")
 
-	r, err := verify(t, dir, ga.VerifyOptions{})
-	require.Errorf(t, err, "the directory holds state.A.bin and no state.a.bin, the report is %+v", r)
 	violation(t, dir, ga.VerifyOptions{}, 1, "state.a.bin", -1, "missing")
 }
 
@@ -561,7 +563,7 @@ func TestVerifyAcceptsCodeWithoutNonceOrBalance(t *testing.T) {
 			}
 			a.header()["stateRoot"] = common.Hash{}.Hex()
 			delete(a.header(), "hash")
-			r, err := verify(t, a.write(t), ga.VerifyOptions{})
+			r, err := ga.Verify(context.Background(), a.write(t), ga.VerifyOptions{})
 			require.NoError(t, err)
 			require.Equal(t, uint64(1), r.Accounts)
 		})

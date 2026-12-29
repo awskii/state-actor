@@ -1,6 +1,8 @@
 package main
 
 import (
+	"maps"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -67,11 +69,7 @@ type producer struct {
 
 func members(h *types.Header) map[string]any {
 	m := object(must(h.MarshalJSON()))
-	for name, v := range m {
-		if v == nil {
-			delete(m, name)
-		}
-	}
+	maps.DeleteFunc(m, func(_ string, v any) bool { return v == nil })
 	return m
 }
 
