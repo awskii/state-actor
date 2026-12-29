@@ -124,7 +124,7 @@ func Populate(ctx context.Context, cfg generator.Config, opts Options) (*generat
 		records += sum.Bytes - framing
 	}
 	p.stats.AccountBytes = records - p.stats.StorageBytes
-	p.stats.TotalBytes = p.stats.AccountBytes + p.stats.StorageBytes + p.stats.CodeBytes
+	p.stats.TotalBytes = records + p.stats.CodeBytes
 	p.stats.DBWriteTime = time.Since(written)
 	return p.stats, nil
 }
