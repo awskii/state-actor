@@ -66,5 +66,6 @@ Free space must cover these together with the artifact itself.
 
 ## Concurrency
 
-One goroutine writes the 16 parts, in order, and feeds the storage tries and the account trie. The parts are not
-written in parallel. Only the sort of a giant's slots uses more cores.
+Each of the 16 parts is written by its own goroutine, with its own storage trie and account trie. An account with a
+`PreAlloc` iterator and a giant are written one at a time, over all parts. The sort of a giant's slots also uses more
+cores.
