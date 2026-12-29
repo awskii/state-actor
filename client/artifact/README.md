@@ -61,11 +61,12 @@ from the record layout and are estimates, not measurements:
 Free space must cover these together with the artifact itself.
 
 `PreAlloc` iterators are streamed, so their slot count does not change the memory use. A drawn contract and a
-`GenesisStorage` map are held whole. A giant costs one byte of memory per slot while it is sorted
-(`autofill.Giant.Sorted`).
+`GenesisStorage` map are held whole, up to four of them at a time. A giant costs one byte of memory per slot while it is
+sorted (`autofill.Giant.Sorted`).
 
 ## Concurrency
 
-Each of the 16 parts is written by its own goroutine, with its own storage trie and account trie. An account with a
-`PreAlloc` iterator and a giant are written one at a time, over all parts. The sort of a giant's slots also uses more
+At most four of the 16 parts are written at a time, each with its own storage trie and account trie: go-ethereum's stack
+tries share one buffer pool, and with more writers the lock on it costs more than the extra cores give. An account with
+a `PreAlloc` iterator and a giant are written one at a time, over all parts. The sort of a giant's slots also uses more
 cores.
