@@ -48,9 +48,9 @@ flowchart LR
 - **Empty account**: an account with nonce 0, balance 0 and no code (EIP-161). Storage does not count.
 - **Delegation designator**: 23 bytes of code, `0xef0100` followed by a 20-byte address (EIP-7702).
 - **Quantity** and **data**: the JSON encodings of the Ethereum execution APIs. A quantity is `0x` and hex digits
-  with no leading zero; zero is `0x0`. Data is `0x` and two hex digits per byte. Producers write lowercase hex
-  digits. Outside `config`, readers accept either case and compare decoded values; inside `config`, section 8.4
-  requires lowercase.
+  with no leading zero; zero is `0x0`. Data is `0x` and two hex digits per byte. The prefix is always `0x`, never `0X`.
+  Producers write lowercase hex digits. Outside `config`, readers accept either case of the digits and compare decoded
+  values; inside `config`, section 8.4 requires lowercase.
 
 ## 4. File set
 
@@ -187,8 +187,8 @@ defaults, and MUST NOT drop a record. A producer MUST write every account of the
 and predeploys included; no reader can check this. Version 1 has no list of mandatory addresses.
 
 A state in which two addresses, or two slots of one account, have the same `hashFn` value cannot be written; a
-producer MUST refuse it. Every other state whose records fit the field widths of sections 5.1 and 5.3 and whose data
-files fit the size limit of section 8.2 has exactly one encoding as 17 data files.
+producer MUST refuse it. Every other state that meets the rules of sections 5 and 6 and the size limit of section 8.2
+has exactly one encoding as 17 data files.
 
 ## 7. State root
 
@@ -255,6 +255,8 @@ The top-level object has exactly these members:
 ### 8.3 JSON rules
 
 - The manifest is I-JSON (RFC 7493), UTF-8, with no byte order mark: its first three bytes MUST NOT be `EF BB BF`.
+  I-JSON forbids unpaired surrogates and the Unicode noncharacters (U+FDD0 to U+FDEF, and the last two code points of
+  each plane) in member names and strings, also when written as escapes.
 - No member name repeats in any object of the manifest; a reader MUST judge a manifest with a repeat invalid.
 - Every number outside `generator` MUST match `0|[1-9][0-9]*`: no sign, fraction, exponent or leading zero. A reader
   MUST decode it exactly, at any size.
@@ -276,7 +278,7 @@ merged at genesis with Prague active at block 0. A member not in this table make
 | `terminalTotalDifficulty` | yes | `0` |
 | `shanghaiTime`, `cancunTime`, `pragueTime` | yes | `0` |
 | `osakaTime`, `bpo1Time`, `bpo2Time`, `amsterdamTime`, `bpo3Time`, `bpo4Time`, `bpo5Time` | no | integer from 0 to 2^64 − 1 |
-| `depositContractAddress` | yes | data, 20 bytes, lowercase hex digits: the deposit contract address of EIP-6110 |
+| `depositContractAddress` | yes | data, 20 bytes, lowercase hex digits: the chain's deposit contract address (EIP-6110); any value is valid |
 | `blobSchedule` | yes | an object with exactly the members `cancun`, `prague`, and `bpoN` for each `bpoNTime` present |
 
 - The optional fork times, when present, MUST NOT decrease in the table order: `osakaTime` ≤ `bpo1Time` ≤ `bpo2Time`
@@ -313,8 +315,8 @@ A reader MUST compute the digest and MUST judge the artifact invalid when it dif
 
 `header` has the members of this table and, optionally, `hash`. The table order is the RLP field order; the JSON
 member order is free. Amsterdam is active at block 0 when `amsterdamTime` is present and at most `header.timestamp`;
-`blockAccessListHash` and `slotNumber` MUST be present if, and only if, Amsterdam is active at block 0. Every other row
-is required.
+`blockAccessListHash` and `slotNumber` MUST each be present if, and only if, Amsterdam is active at block 0. Every
+other row is required.
 
 | # | member | JSON | width | value |
 |---|---|---|---|---|
@@ -356,13 +358,14 @@ A reader MUST judge an artifact invalid, and MUST NOT import it, when it fails a
 artifact valid when it passes all of them. It SHOULD report the check, the file and the byte offset of a violation it
 finds; when an artifact has several violations, a reader MAY report any of them. A failure of the reader itself, such
 as no disk space, is not a verdict on the artifact. Neither is a limit of the reader: when it cannot import a valid
-artifact, for example one with Amsterdam active at block 0 on a client without Amsterdam, the artifact stays valid.
+artifact, for example one with Amsterdam active at block 0 on a client without Amsterdam, or one with a nesting depth
+in `generator` that its JSON parser refuses, the artifact stays valid.
 A reader MAY parse data files before it has the manifest or the whole of each file; it judges the artifact valid only
 after every check has passed.
 
 1. Directory and manifest: the directory entries (section 4); the JSON rules (section 8.3); the members (section
-   8.2); the config (section 8.4); `configDigest` (section 8.5); the header members, widths and fixed values (section
-   8.6). Each data file's size `B` equals its `bytes`.
+   8.2); the config (section 8.4); `configDigest` (section 8.5); the header members, widths, ranges and fixed values
+   (section 8.6). Each data file's size `B` equals its `bytes`.
 2. Framing of each data file: a data file of fewer than 32 bytes is invalid, and a reader checks this before it reads
    the trailer. Then `magic`, the manifest's `version`, and `hashFn` `0x0001` in all 17; trailer counts that fit `B`,
    in this order so that nothing overflows. For a part: `accountCount ≤ (B − 32) / 25`, then
@@ -382,8 +385,9 @@ after every check has passed.
    A reader that streams a data file runs these bounds at the trailer, as part of check 4. While it streams, the
    `codeSize` and `codeLen` limit of 2^24 bounds each code allocation, and it reads slots without memory that grows
    with `slotCount`.
-4. End of each data file: the trailer counts equal the entries read; `crc` and the digest match; for a streamed data
-   file, the bounds of checks 2 and 3, and its size against its `bytes` once the manifest is read.
+4. End of each data file: the entries end exactly where the trailer starts, and the trailer counts equal the entries
+   read; `crc` and the digest match; for a streamed data file, the bounds of checks 2 and 3, and its size against its
+   `bytes` once the manifest is read.
 5. References: rule 8 of section 6, over the 16 parts and the code file.
 6. When `header.stateRoot` is not the zero hash: the state root the reader computes (section 7) equals it.
 7. The block-0 hash (section 8.6) equals `header.hash` when it is present.
@@ -428,7 +432,7 @@ and the keccak256 of its exact archive bytes. It holds:
   system contracts; a precompile address with a record and one without; an account with many slots; a `stateRoot` of
   zero with no `hash`.
 - **Rejection cases**, each given as a base artifact, one change, and the check of section 9 that it targets. The
-  expected verdict is invalid; the diagnostic may name another violated check. The set covers every check, for
+  expected verdict is invalid; the diagnostic may name another violated check. The set covers checks 1 to 7, for
   example: a reserved `trie`; an unknown `hashFn`; an unknown `kind`; two non-empty parts swapped; entries cut off,
   with `bytes` set to the new size; a non-minimal uint; wrong trailer counts; a wrong crc; a wrong digest; a code
   file entry that no account names; a reference with no code file entry; a `codeSize` that differs from the entry's
