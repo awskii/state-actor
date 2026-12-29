@@ -24,6 +24,41 @@ func unhex(t *testing.T, s string) []byte {
 	return b
 }
 
+func TestPartVector(t *testing.T) {
+	var buf bytes.Buffer
+	w, err := ga.NewPartWriter(&buf, 6)
+	require.NoError(t, err)
+
+	contract := common.HexToAddress("0x0000000000000000000000000000000000001006")
+	code, err := ga.RefCode(unhex(t, "6001600055"))
+	require.NoError(t, err)
+	require.NoError(t, w.Account(crypto.Keccak256Hash(contract[:]), ga.Account{Address: contract, Nonce: 1, Code: code, SlotCount: 2}))
+	for _, s := range [][2]common.Hash{
+		{common.HexToHash("0x00"), common.HexToHash("0x01")},
+		{common.HexToHash("0x01"), common.HexToHash("0x0100")},
+	} {
+		require.NoError(t, w.Slot(crypto.Keccak256Hash(s[0][:]), s[0], s[1]))
+	}
+
+	eoa := common.HexToAddress("0x0000000000000000000000000000000000001001")
+	require.NoError(t, w.Account(crypto.Keccak256Hash(eoa[:]), ga.Account{Address: eoa, Nonce: 1, Balance: uint256.NewInt(1e18)}))
+
+	sum, err := w.Close()
+	require.NoError(t, err)
+	require.Equal(t, unhex(t, `
+		455448535441544500010001
+		0000000000000000000000000000000000001006 0101 00 01
+		  7efcce47028dabcb0d42f3a7eda8820bf6f7f4e618398c2547d52f703cafb073 0105 0102
+		  0000000000000000000000000000000000000000000000000000000000000000 0101
+		  0000000000000000000000000000000000000000000000000000000000000001 020100
+		0000000000000000000000000000000000001001 0101 080de0b6b3a7640000 00 00
+		0000000000000002 0000000000000002 c5076323`), buf.Bytes())
+	require.Equal(t, ga.FileSum{
+		Bytes:  194,
+		Digest: common.HexToHash("0xf05f44b2ae0a5f271e46dc0cdb6e7dc73226847454224286dc7d79172c07cba7"),
+	}, sum)
+}
+
 var (
 	addr   = common.HexToAddress("0x00000000000000000000000000000000000000aa")
 	funded = ga.Account{Address: addr, Nonce: 1}
