@@ -489,7 +489,7 @@ version-1 reader judges every other version invalid.
   bound memory before it reads them.
 - **codeSize and codeLen at most 2^24.** One entry cannot force an unbounded allocation. EIP-170 allows 24,576 bytes
   and EIP-7954 (Last Call) 65,536.
-- **16 parts by hash nibble.** Producer and reader run 16-way without a split pass.
+- **16 parts by hash nibble.** Producer and reader can work on the parts in parallel without a split pass.
 
 ## 14. Relation to other formats
 
