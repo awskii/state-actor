@@ -5,12 +5,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"hash"
 	"hash/crc32"
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -78,7 +80,7 @@ func Verify(ctx context.Context, dir string, o VerifyOptions) (*Report, error) {
 		}
 		f, err := base.Open(name)
 		if err != nil {
-			return nil, err
+			return nil, under(base, err)
 		}
 		defer f.Close()
 		files[i] = &dataReader{name: name, f: f, size: sums[i].Bytes, digest: sums[i].Digest, offset: headerSize}
@@ -132,13 +134,23 @@ func Verify(ctx context.Context, dir string, o VerifyOptions) (*Report, error) {
 	return r, nil
 }
 
+var rootOps = map[string]string{"openat": "open", "statat": "lstat"}
+
+func under(base *os.Root, err error) error {
+	var p *fs.PathError
+	if errors.As(err, &p) && rootOps[p.Op] != "" {
+		p.Op, p.Path = rootOps[p.Op], filepath.Join(base.Name(), p.Path)
+	}
+	return err
+}
+
 func readManifest(base *os.Root) (*Manifest, error) {
 	invalid := func(name, reason string) error {
 		return &Violation{Check: 1, File: name, Offset: -1, Reason: reason}
 	}
 	entries, err := fs.ReadDir(base.FS(), ".")
 	if err != nil {
-		return nil, err
+		return nil, under(base, err)
 	}
 	sizes := map[string]uint64{}
 	for _, name := range append(DataNames(), ManifestName) {
@@ -148,7 +160,7 @@ func readManifest(base *os.Root) (*Manifest, error) {
 		info, err := base.Lstat(name)
 		switch {
 		case err != nil:
-			return nil, err
+			return nil, under(base, err)
 		case !info.Mode().IsRegular():
 			return nil, invalid(name, "not a regular file")
 		}
@@ -156,7 +168,7 @@ func readManifest(base *os.Root) (*Manifest, error) {
 	}
 	raw, err := base.ReadFile(ManifestName)
 	if err != nil {
-		return nil, err
+		return nil, under(base, err)
 	}
 	m, err := ParseManifest(raw)
 	if err != nil {
