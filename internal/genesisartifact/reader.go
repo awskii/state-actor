@@ -12,6 +12,8 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -85,32 +87,24 @@ func Verify(ctx context.Context, dir string, o VerifyOptions) (*Report, error) {
 		}
 	}
 
-	v := &verifier{
-		ctx:     ctx,
-		in:      bufio.NewReaderSize(nil, 1<<20),
-		state:   trie.NewStackTrie(nil),
-		storage: trie.NewStackTrie(nil),
-	}
+	v := &verifier{ctx: ctx, in: bufio.NewReaderSize(nil, 1<<20)}
 	if err := v.codeFile(files[0]); err != nil {
 		return nil, cmp.Or(files[0].sameSize(), err)
 	}
-	for i, d := range files[1:] {
-		if err := v.part(d, byte(i)); err != nil {
-			return nil, cmp.Or(d.sameSize(), err)
-		}
+	if err := v.parts(files[1:]); err != nil {
+		return nil, err
 	}
 	if v.badRef != nil {
 		return nil, v.badRef
 	}
-	for _, c := range v.codes {
-		if !c.referenced {
+	for i, c := range v.codes {
+		if !v.used[i].Load() {
 			return nil, files[0].invalid(5, c.offset, "code %s is named by no account", c.hash)
 		}
 	}
 
 	r := &v.report
 	r.Codes = uint64(len(v.codes))
-	r.StateRoot = v.state.Hash()
 	r.BlockHash = m.Header.BlockHash(r.StateRoot)
 	r.ConfigDigest = m.Config.Digest()
 	claim := func(check int, what string, got common.Hash, want *common.Hash) error {
@@ -321,21 +315,22 @@ func (d *dataReader) finish(countsMatch bool) error {
 }
 
 type codeEntry struct {
-	hash       common.Hash
-	size       uint64
-	offset     uint64
-	referenced bool
+	hash   common.Hash
+	size   uint64
+	offset uint64
 }
 
 type verifier struct {
-	ctx            context.Context
-	steps          uint64
-	in             *bufio.Reader
-	codes          []codeEntry
-	code           []byte
-	badRef         *Violation
-	state, storage *trie.StackTrie
-	report         Report
+	ctx     context.Context
+	steps   uint64
+	in      *bufio.Reader
+	codes   []codeEntry
+	used    []atomic.Bool
+	code    []byte
+	badRef  *Violation
+	state   *PartTrie
+	storage *trie.StackTrie
+	report  Report
 }
 
 func (v *verifier) step() error {
@@ -400,9 +395,40 @@ func (v *verifier) reference(d *dataReader, at uint64, address common.Address, c
 	case v.codes[i].size != size:
 		bad = d.invalid(5, at+1+common.HashLength, "account %s: codeSize %d, the code has %d bytes", address, size, v.codes[i].size)
 	default:
-		v.codes[i].referenced = true
+		v.used[i].Store(true)
 	}
 	v.badRef = cmp.Or(v.badRef, bad)
+}
+
+func (v *verifier) parts(files []*dataReader) error {
+	var workers [16]*verifier
+	var tries [16]*PartTrie
+	var errs [16]error
+	var wg sync.WaitGroup
+	v.used = make([]atomic.Bool, len(v.codes))
+	for i, d := range files {
+		tries[i] = NewPartTrie(byte(i))
+		w := &verifier{ctx: v.ctx, codes: v.codes, used: v.used, in: bufio.NewReaderSize(nil, 64<<10),
+			state: tries[i], storage: trie.NewStackTrie(nil)}
+		workers[i] = w
+		wg.Go(func() {
+			if err := w.part(d, byte(i)); err != nil {
+				errs[i] = cmp.Or(d.sameSize(), err)
+			}
+		})
+	}
+	wg.Wait()
+	for i, w := range workers {
+		if errs[i] != nil {
+			return errs[i]
+		}
+		v.badRef = cmp.Or(v.badRef, w.badRef)
+		v.report.Accounts += w.report.Accounts
+		v.report.Slots += w.report.Slots
+	}
+	var err error
+	v.report.StateRoot, err = StateRoot(&tries)
+	return err
 }
 
 func (v *verifier) part(d *dataReader, nibble byte) error {

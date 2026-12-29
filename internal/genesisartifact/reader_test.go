@@ -317,6 +317,11 @@ func TestVerifyRejections(t *testing.T) {
 	}
 	eoaAs := func(fields string) func(a *artifact) { return with(contract+eoaAddr+fields, 2, 2) }
 	wide := contractHead + "0102" + slot0 + "20" + ones(32) + slot1 + "20" + ones(32)
+	var owner common.Address
+	for crypto.Keccak256(owner[:])[0]>>4 != 2 {
+		owner[19]++
+	}
+	lower := fmt.Sprintf("%x", owner)
 
 	tests := []struct {
 		name   string
@@ -420,6 +425,14 @@ func TestVerifyRejections(t *testing.T) {
 			a.put(code, codes(t, "", 0, 0))
 			flip("state.f.bin")(a)
 		}, 4, "state.f.bin", 28, "crc"},
+		{"the first failing part in part order", func(a *artifact) {
+			flip(p6)(a)
+			flip("state.f.bin")(a)
+		}, 4, p6, 190, "crc"},
+		{"the first bad reference in part order", func(a *artifact) {
+			a.put("state.2.bin", part(t, lower+"0101 00 01"+codeHashHex+"010500", 1, 0))
+			a.put(code, codes(t, "", 0, 0))
+		}, 5, "state.2.bin", 35, "is not in code.bin"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
