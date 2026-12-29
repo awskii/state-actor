@@ -169,8 +169,7 @@ func NewWithOptions(workDir string, opts Options) (*Store, error) {
 	}, nil
 }
 
-// Put inserts (key, value) into the pending batch, flushing when the
-// batch exceeds batchFlushBytes. Key and value are copied; the caller
+// Key and value are copied; the caller
 // may reuse the input slices.
 //
 // Errors:
